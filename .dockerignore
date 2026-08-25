@@ -1,0 +1,10 @@
+.git
+.gitignore
+.cache
+.gomark-authoring
+.env
+*.db
+*.db-shm
+*.db-wal
+coverage.out
+bin
