@@ -353,6 +353,50 @@ func TestCaseClosureRequiresCompletedDeparture(t *testing.T) {
 	}
 }
 
+func TestDepartureFollowupWithheldUntilDeparturePhase(t *testing.T) {
+	fixture := newServiceFixture(t)
+	created := fixture.createCase(t, "followup-key")
+	current := created
+	for _, target := range []domain.CaseStatus{domain.CasePlanning, domain.CaseArrivalReady, domain.CaseInService} {
+		var err error
+		current, err = fixture.cases.Transition(context.Background(), fixture.promoter, current.ID, current.Version, target)
+		if err != nil {
+			t.Fatalf("transition to %s: %v", target, err)
+		}
+	}
+	if err := fixture.cases.RecordDepartureFollowup(context.Background(), current.ID); !errors.Is(err, domain.ErrPermanent) {
+		t.Fatalf("expected followup withheld while in_service, got %v", err)
+	}
+	current, err := fixture.cases.Transition(context.Background(), fixture.promoter, current.ID, current.Version, domain.CaseDeparturePending)
+	if err != nil {
+		t.Fatalf("transition to departure_pending: %v", err)
+	}
+	if err = fixture.cases.RecordDepartureFollowup(context.Background(), current.ID); err != nil {
+		t.Fatalf("expected followup due once departure pending: %v", err)
+	}
+	events, total, err := fixture.audits.List(context.Background(), fixture.promoter, repository.AuditFilter{ObjectID: current.ID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var followupSeen bool
+	for _, event := range events {
+		if event.Action == "departure.followup_due" {
+			followupSeen = true
+		}
+	}
+	if total == 0 || !followupSeen {
+		t.Fatalf("expected departure.followup_due audit once departure pending: total=%d events=%+v", total, events)
+	}
+	// Replaying while still departure_pending must remain idempotent rather than advancing further.
+	storedCase, err := fixture.store.GetCase(context.Background(), current.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storedCase.Status != domain.CaseDeparturePending {
+		t.Fatalf("followup advanced case out of departure_pending: %s", storedCase.Status)
+	}
+}
+
 func newServiceFixture(t *testing.T) *serviceFixture {
 	t.Helper()
 	clock := timeutil.NewManualClock(time.Date(2026, 8, 25, 8, 0, 0, 0, time.UTC))

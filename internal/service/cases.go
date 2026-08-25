@@ -278,9 +278,6 @@ func (s *CaseService) RecordDepartureFollowup(ctx context.Context, id string) er
 	if !value.AllowsDepartureFollowup() {
 		return domain.ErrPermanent
 	}
-	if value.Status == domain.CaseInService {
-		value.Status = domain.CaseDeparturePending
-	}
 	now := s.clock.Now()
 	return s.store.RunInTransaction(ctx, func(tx repository.Tx) error {
 		return tx.CreateAudit(ctx, audit.SystemEvent(ctx, value.OwnerOrganization, "traveler_case", value.ID,

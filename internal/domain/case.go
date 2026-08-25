@@ -140,7 +140,7 @@ func (c TravelerCase) Transition(to CaseStatus, now time.Time) (TravelerCase, er
 }
 
 func (c TravelerCase) AllowsDepartureFollowup() bool {
-	return c.Status == CaseDeparturePending || c.Status == CaseClosed || c.Status == CaseInService
+	return c.Status == CaseDeparturePending || c.Status == CaseClosed
 }
 
 func (c TravelerCase) CanBeSeenBy(user User, granted bool) bool {
