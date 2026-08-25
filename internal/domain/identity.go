@@ -99,8 +99,12 @@ func RoleAllowedForOrganization(role Role, kind OrganizationKind) bool {
 	}
 }
 
+// CanCoordinateCase reports whether a role may mutate traveler case state,
+// itinerary segments, service requests, or handoffs. Immigration officers only
+// verify identity material (read access via ownership or passport-verification
+// consent) and must not coordinate the journey, so they are intentionally excluded.
 func CanCoordinateCase(role Role) bool {
-	return role == RolePromoter || role == RoleReceptionCoordinator || role == RoleImmigrationOfficer
+	return role == RolePromoter || role == RoleReceptionCoordinator
 }
 
 type Session struct {

@@ -44,9 +44,6 @@ func (p *AccessPolicy) RequireCaseWrite(actor domain.User, value domain.Traveler
 	if !domain.CanCoordinateCase(actor.Role) {
 		return &domain.AccessError{ActorID: actor.ID, ObjectID: value.ID, Reason: "role cannot coordinate the case"}
 	}
-	if actor.Role == domain.RoleImmigrationOfficer && value.Status == domain.CaseClosed {
-		return &domain.AccessError{ActorID: actor.ID, ObjectID: value.ID, Reason: "closed case cannot be changed"}
-	}
 	return nil
 }
 

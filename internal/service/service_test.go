@@ -322,6 +322,55 @@ func TestConcurrentHandoffAcceptanceHasSingleWinner(t *testing.T) {
 	}
 }
 
+func TestImmigrationOfficerCannotCoordinateOwnedCase(t *testing.T) {
+	fixture := newServiceFixture(t)
+	created := fixture.createCase(t, "immigration-boundary-key")
+	handoff, err := fixture.handoffs.Request(context.Background(), fixture.promoter, RequestHandoffInput{
+		CaseID: created.ID, ToOrganization: fixture.receiver.Organization.ID,
+		ExpectedCaseVersion: created.Version, ExpiresAt: fixture.clock.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caseValue, err := fixture.cases.Transition(context.Background(), fixture.promoter, created.ID, created.Version, domain.CasePlanning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = fixture.handoffs.Accept(context.Background(), fixture.receiver, handoff.ID, handoff.Version, caseValue.Version); err != nil {
+		t.Fatalf("immigration officer should accept handoff: %v", err)
+	}
+	owned, err := fixture.store.GetCase(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owned.OwnerOrganization != fixture.receiver.Organization.ID {
+		t.Fatalf("expected ownership transferred to immigration org, got %s", owned.OwnerOrganization)
+	}
+	if _, err = fixture.cases.Transition(context.Background(), fixture.receiver, created.ID, owned.Version, domain.CaseArrivalReady); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("immigration officer should not transition owned case, got %v", err)
+	}
+	start := created.ArrivalAt.Add(2 * time.Hour)
+	inputs := []AddSegmentInput{{Kind: domain.SegmentScenicVisit, StartsAt: start, EndsAt: start.Add(time.Hour), Capacity: created.PartySize}}
+	if _, _, err = fixture.itineraries.AddBatch(context.Background(), fixture.receiver, created.ID, owned.Version, inputs); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("immigration officer should not edit itinerary of owned case, got %v", err)
+	}
+	if _, _, err = fixture.requests.Create(context.Background(), fixture.receiver, CreateRequestInput{
+		CaseID: created.ID, Kind: domain.RequestPayment, Channel: "email", ExternalReference: "immigration-42",
+		DueAt: fixture.clock.Now().Add(time.Hour),
+	}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("immigration officer should not create requests on owned case, got %v", err)
+	}
+	if _, err = fixture.handoffs.Request(context.Background(), fixture.receiver, RequestHandoffInput{
+		CaseID: created.ID, ToOrganization: fixture.promoter.Organization.ID,
+		ExpectedCaseVersion: owned.Version, ExpiresAt: fixture.clock.Now().Add(time.Hour),
+	}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("immigration officer should not request handoff from owned case, got %v", err)
+	}
+	if _, err = fixture.cases.Get(context.Background(), fixture.receiver, created.ID); err != nil {
+		t.Fatalf("immigration officer should still read owned case for verification, got %v", err)
+	}
+}
+
 func TestCaseClosureRequiresCompletedDeparture(t *testing.T) {
 	fixture := newServiceFixture(t)
 	created := fixture.createCase(t, "close-key")
