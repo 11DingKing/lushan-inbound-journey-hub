@@ -257,6 +257,61 @@ func TestLostContactRequestEscalatesRequestAndCaseAtomically(t *testing.T) {
 	}
 }
 
+func TestEscalatableRequestSchedulesDeadlineJob(t *testing.T) {
+	fixture := newServiceFixture(t)
+	created := fixture.createCase(t, "escalation-job-key")
+	for _, kind := range []domain.RequestKind{domain.RequestLostContact, domain.RequestPayment} {
+		if _, _, err := fixture.requests.Create(context.Background(), fixture.promoter, CreateRequestInput{
+			CaseID: created.ID, Kind: kind, Channel: "email",
+			ExternalReference: "ref-" + string(kind), DueAt: fixture.clock.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatalf("create %s request: %v", kind, err)
+		}
+	}
+	jobs, err := fixture.store.LeaseJobs(context.Background(), "test-worker", fixture.clock.Now().Add(time.Hour), time.Minute, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("expected one escalation job per escalatable request, got %d", len(jobs))
+	}
+	for _, job := range jobs {
+		if job.Kind != "request_escalation" {
+			t.Fatalf("expected request_escalation job, got %s", job.Kind)
+		}
+	}
+}
+
+func TestPaymentRequestEscalatesRequestAndCaseAtomically(t *testing.T) {
+	fixture := newServiceFixture(t)
+	created := fixture.createCase(t, "payment-escalation-key")
+	request, _, err := fixture.requests.Create(context.Background(), fixture.promoter, CreateRequestInput{
+		CaseID: created.ID, Kind: domain.RequestPayment, Channel: "email", ExternalReference: "pay-42",
+		DueAt: fixture.clock.Now().Add(30 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = fixture.requests.EscalateOverdue(context.Background(), request.ID); !domain.IsRetryable(err) {
+		t.Fatalf("expected early escalation retryable, got %v", err)
+	}
+	fixture.clock.Advance(31 * time.Minute)
+	if err = fixture.requests.EscalateOverdue(context.Background(), request.ID); err != nil {
+		t.Fatalf("escalate overdue: %v", err)
+	}
+	storedRequest, err := fixture.store.GetRequest(context.Background(), request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedCase, err := fixture.store.GetCase(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storedRequest.Status != domain.RequestEscalated || storedCase.Status != domain.CaseEscalated {
+		t.Fatalf("expected both escalated, request=%s case=%s", storedRequest.Status, storedCase.Status)
+	}
+}
+
 func TestHandoffAcceptanceTransfersOwnershipExactlyOnce(t *testing.T) {
 	fixture := newServiceFixture(t)
 	created := fixture.createCase(t, "handoff-key")

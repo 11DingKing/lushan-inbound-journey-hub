@@ -69,12 +69,12 @@ func (s *RequestService) Create(ctx context.Context, actor domain.User, input Cr
 		if err := tx.CreateRequest(ctx, value); err != nil {
 			return err
 		}
-		if value.Kind == domain.RequestLostContact {
+		if value.EscalatesTravelerCase() {
 			jobID, idErr := domain.NewID("job")
 			if idErr != nil {
 				return idErr
 			}
-			job := domain.WorkerJob{ID: jobID, Kind: "lost_contact_escalation", ObjectID: value.ID,
+			job := domain.WorkerJob{ID: jobID, Kind: "request_escalation", ObjectID: value.ID,
 				Payload: `{"request_id":"` + value.ID + `"}`, Status: domain.JobPending,
 				MaxAttempts: 4, AvailableAt: value.DueAt, CreatedAt: now, UpdatedAt: now}
 			if err := tx.CreateJob(ctx, job); err != nil {
@@ -155,17 +155,10 @@ func (s *RequestService) EscalateOverdue(ctx context.Context, id string) error {
 		return err
 	}
 	updatedCase := caseValue
-	if caseValue.Status != domain.CaseEscalated && caseValue.Status != domain.CaseClosed {
-		if current.EscalatesTravelerCase() && current.Kind == domain.RequestLostContact {
-			updatedCase, err = caseValue.Transition(domain.CaseEscalated, now)
-			if err != nil {
-				return err
-			}
-		} else {
-			updatedCase = caseValue
-			updatedCase.Status = caseValue.Status
-			updatedCase.Version = caseValue.Version
-			updatedCase.UpdatedAt = caseValue.UpdatedAt
+	if caseValue.Status != domain.CaseEscalated && caseValue.Status != domain.CaseClosed && current.EscalatesTravelerCase() {
+		updatedCase, err = caseValue.Transition(domain.CaseEscalated, now)
+		if err != nil {
+			return err
 		}
 	}
 	return s.store.RunInTransaction(ctx, func(tx repository.Tx) error {

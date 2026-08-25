@@ -57,7 +57,7 @@ func Build(ctx context.Context, cfg config.Config) (*App, error) {
 		Concurrency: cfg.WorkerConcurrency, BatchSize: cfg.WorkerConcurrency * 2,
 		BaseBackoff: time.Second, MaxBackoff: time.Minute,
 	})
-	if err = runner.Register("lost_contact_escalation", worker.HandlerFunc(func(jobCtx context.Context, job domain.WorkerJob) error {
+	if err = runner.Register("request_escalation", worker.HandlerFunc(func(jobCtx context.Context, job domain.WorkerJob) error {
 		return requestService.EscalateOverdue(jobCtx, job.ObjectID)
 	})); err != nil {
 		store.Close()
