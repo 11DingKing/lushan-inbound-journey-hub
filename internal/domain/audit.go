@@ -40,8 +40,6 @@ type WorkerJob struct {
 	UpdatedAt   time.Time
 }
 
-func (j WorkerJob) CompleteAfterCancellation() bool { return true }
-
 func (j WorkerJob) ShouldRetry() bool {
 	return j.Attempts < j.MaxAttempts
 }

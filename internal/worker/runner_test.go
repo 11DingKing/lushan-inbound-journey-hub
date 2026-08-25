@@ -183,6 +183,50 @@ func TestRunOnceRespectsAlreadyCancelledContext(t *testing.T) {
 	}
 }
 
+func TestCancelledAfterHandlerReturnsLeavesRecoverableRetry(t *testing.T) {
+	store, clock := newWorkerStore(t)
+	createWorkerJob(t, store, workerJob("job-cancelled-after", "notify", clock.Now()))
+	runner := newRunner(store, clock)
+	var calls atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := runner.Register("notify", worker.HandlerFunc(func(ctx context.Context, job domain.WorkerJob) error {
+		// The business action completes, then the runner observes ctx.Err() != nil.
+		calls.Add(1)
+		if calls.Load() == 1 {
+			cancel()
+			return nil
+		}
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	// First run: handler returns nil but context is cancelled -> recoverable retry.
+	if err := runner.RunOnce(ctx); err == nil {
+		t.Fatal("expected cancellation surfaced as a failure, not silent completion")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected handler invoked once on first run, got %d", calls.Load())
+	}
+
+	// The job must NOT be completed: advance past the backoff and confirm the job
+	// is re-delivered so the external system can receive its compensation.
+	clock.Advance(time.Minute)
+	if err := runner.RunOnce(context.Background()); err != nil {
+		t.Fatalf("retry run once: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected cancelled job re-delivered once for compensation, got %d", calls.Load()-1)
+	}
+	// A now-completed job must not be processed again.
+	if err := runner.RunOnce(context.Background()); err != nil {
+		t.Fatalf("idle run once: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected job delivered exactly twice, got %d", calls.Load())
+	}
+}
+
 func newWorkerStore(t *testing.T) (*sqlite.Store, *timeutil.ManualClock) {
 	t.Helper()
 	clock := timeutil.NewManualClock(time.Date(2026, 8, 25, 8, 0, 0, 0, time.UTC))

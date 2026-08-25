@@ -145,13 +145,13 @@ func (r *Runner) process(ctx context.Context, job domain.WorkerJob) error {
 		return r.recordFailure(ctx, job, err)
 	}
 	if err := ctx.Err(); err != nil {
-		if !job.CompleteAfterCancellation() {
-			return r.recordFailure(context.Background(), job, err)
-		}
-		if completeErr := r.store.CompleteJob(context.Background(), job.ID, r.config.Owner, r.clock.Now()); completeErr != nil {
-			return fmt.Errorf("complete cancelled job %s: %w", job.ID, completeErr)
-		}
-		return err
+		// The business action returned nil, but the request context was
+		// cancelled (shutdown, lease expiry, or parent deadline). We cannot
+		// trust that downstream side effects reached the external system, so
+		// leave a recoverable retry instead of marking the job complete and
+		// silently dropping the compensation. The failure is recorded with an
+		// independent context so the write survives the cancellation.
+		return r.recordFailure(context.Background(), job, fmt.Errorf("%w: context cancelled after handler returned", context.Canceled))
 	}
 	if err := r.store.CompleteJob(ctx, job.ID, r.config.Owner, r.clock.Now()); err != nil {
 		return fmt.Errorf("complete job %s: %w", job.ID, err)
